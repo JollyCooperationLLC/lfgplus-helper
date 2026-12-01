@@ -1,5 +1,6 @@
-//! Sets the helper's version, and gives the Windows .exe its icon (assets/app.ico, drawn by tools/make-icon.py) and the
-//! name, publisher and version Windows shows in its properties.
+//! Sets the helper's version, and gives the Windows .exe its icon (assets/app.ico, drawn by tools/make-icon.py), the
+//! name, publisher and version Windows shows in its properties, and a manifest asking for Windows' current dialog
+//! controls (assets/app.manifest), without which its windows couldn't have buttons of their own.
 //!
 //! The version comes from LFGPLUS_HELPER_VERSION, which the release build sets to the commit's time
 //! (year.month.day.hourminutesecond). Any other build is `dev`. The commit it was built from (its first 12 hex digits)
@@ -30,6 +31,7 @@ fn commit() -> String {
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/app.ico");
+    println!("cargo:rerun-if-changed=assets/app.manifest");
     println!("cargo:rerun-if-env-changed=LFGPLUS_HELPER_VERSION");
     let version = std::env::var("LFGPLUS_HELPER_VERSION")
         .ok()
@@ -42,6 +44,7 @@ fn main() {
         let mut resource = winresource::WindowsResource::new();
         resource
             .set_icon("assets/app.ico")
+            .set_manifest_file("assets/app.manifest")
             .set("ProductName", "LFG+ Helper")
             .set("FileDescription", "LFG+ Helper")
             .set("ProductVersion", &version)

@@ -311,10 +311,13 @@ fn says_what_it_cant_find() {
 }
 
 #[test]
-fn searches_the_usual_places_until_a_folder_is_chosen() {
+fn searches_nothing_until_a_folder_is_chosen() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let engine = Engine::new(Fake::default(), dir.path().join("state.txt"));
-    assert_eq!(engine.roots(), lfgplus_helper::wow::usual_roots());
+    let fake = Fake::default();
+    let mut engine = Engine::new(fake.clone(), dir.path().join("state.txt"));
+    assert!(engine.roots().is_empty());
+    assert_eq!(engine.tick(NOW, true), Status::NoWow);
+    assert!(fake.uploads().is_empty());
 }
 
 #[test]
@@ -341,25 +344,4 @@ fn a_refused_upload_holds_up_no_other_account() {
     assert_eq!(engine.tick(NOW + 120, true), Status::Ready(Some((NOW + 120, 1))));
     assert_eq!(fake.uploads(), [texts(&[1])]);
     assert_eq!(world.acks().get(INSTALL), Some(&1));
-}
-
-#[test]
-fn goes_back_to_finding_wow_on_its_own() {
-    let world = World::new();
-    let fake = Fake::default();
-    let mut engine = world.engine(&fake);
-    assert_eq!(engine.roots(), std::slice::from_ref(&world.root));
-    engine.forget_wow();
-    assert_eq!(engine.state.wow, None);
-    assert_eq!(engine.roots(), lfgplus_helper::wow::usual_roots());
-    assert_eq!(State::load(&world.state).wow, None, "and remembers it");
-}
-
-#[test]
-fn remembers_saying_hello() {
-    let world = World::new();
-    let mut engine = world.engine(&Fake::default());
-    assert!(!engine.state.welcomed);
-    engine.set_welcomed();
-    assert!(State::load(&world.state).welcomed);
 }

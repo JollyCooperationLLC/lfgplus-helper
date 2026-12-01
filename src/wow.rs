@@ -55,7 +55,8 @@ pub fn saved_files(roots: &[PathBuf]) -> Vec<SavedFile> {
     files
 }
 
-/// Where World of Warcraft usually is on this computer, most likely first. Only folders that exist.
+/// Where World of Warcraft usually is on this computer, most likely first. Only folders that exist. The folder picker
+/// opens at the first one; the player still chooses.
 pub fn usual_roots() -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = battlenet_roots();
     #[cfg(windows)]

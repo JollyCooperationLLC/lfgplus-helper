@@ -50,10 +50,11 @@ A few things to know:
      AppIndicator extension.
 
    You can also build it yourself (see Development).
-3. **Run it.** A window says it's running and where its icon is. On Windows and Linux it copies itself to your own
-   programs folder and runs from there, so you can delete the file you downloaded. It finds World of Warcraft where
-   the Battle.net app installed it, or in the usual folders. If it can't, choose **Choose WoW folder…** in its menu.
-   It starts with your computer from then on.
+3. **Run it.** A window asks for your World of Warcraft folder, the one that holds `_retail_` or `_classic_`. Click
+   **Choose folder…** and pick it; the picker opens where the game usually is. On Windows and Linux it copies itself to your own programs folder and runs from there, so you
+   can delete the file you downloaded. It starts with your computer from then on, and its icon sits in the
+   notification area (the menu bar on a Mac, the tray on Linux). If you click **Not now**, it asks again the next
+   time it starts, or choose **Choose WoW folder…** in its menu.
 4. **Play as usual.** After you log out or `/reload`, your endorsements go up on their own. LFG+'s Endorsements tab
    then lists only what you've given or received since.
 
@@ -99,12 +100,10 @@ can go too.
 |---|---|
 | *(the first line)* | Where things stand: what was sent and when, or what's wrong ("Can't reach lfg.plus. Trying again soon.") |
 | **Upload now** | Look at the saved data right away and upload anything waiting |
-| **Choose WoW folder…** | Pick your World of Warcraft folder, if the helper didn't find it |
-| **Find WoW on its own** | Forget the folder you chose and look in the usual places again |
+| **Choose WoW folder…** | Pick another World of Warcraft folder |
 | **Start with my computer** | On from the first run; untick it and that choice sticks |
 | **Keep LFG+ data up to date** | On from the first run: about once a day, replace each data add-on you installed with the newest |
 | **Open lfg.plus** | Open the site in your browser |
-| **Open log** | Open the helper's log: what it sent and what went wrong, in counts and file paths |
 | *(the version)* | Which version this is; **Get the new version…** when there's a newer one |
 | **Quit** | Close the helper until you start it again |
 
@@ -113,7 +112,7 @@ can go too.
 | Option | What it does |
 |---|---|
 | `--once` | Look once, upload what's waiting, update the data add-ons (unless that's off), print where things stand, then exit (no tray icon) |
-| `--list` | Print the folders it searches and the saved data it finds, then exit |
+| `--list` | Print the folder it searches and the saved data it finds, then exit |
 | `--wow PATH` | Use this World of Warcraft folder |
 | `--interval SECONDS` | How often to look at the saved data (default 60) |
 | `--state FILE` | Use this settings file instead of the usual one |
@@ -131,10 +130,9 @@ There's nothing to set up beyond the menu. The helper keeps its settings and a s
 - macOS: `~/Library/Application Support/LFGPlusHelper`
 - Linux: `~/.config/LFGPlusHelper`
 
-The settings file (`state.txt`) is plain text: the folder you chose, whether it starts with your computer, whether it
-has shown its first window, how far each account's endorsements were uploaded, and which download each data add-on
+The settings file (`state.txt`) is plain text: the folder you chose, whether it starts with your computer, how far each account's endorsements were uploaded, and which download each data add-on
 came from, whether to keep doing that and when it last looked. The log (`helper.log`) holds counts
-and file paths only. `helper.lock` and `running.txt` keep a second helper from starting and tell it which version is
+and file paths only. Past 256 KB it starts over, keeping the one before as `helper.old.log`. `helper.lock` and `running.txt` keep a second helper from starting and tell it which version is
 running.
 
 ## Privacy
@@ -170,9 +168,9 @@ src/
   instance.rs       one helper at a time, the running version, and the log
   install.rs        on Windows and Linux, copies itself to the user's programs folder
   update.rs         whether a newer release is out
-  notice.rs         what the first-start and already-running windows say
+  notice.rs         what its windows say: a folder with no game, moving the Mac app, already running
   engine.rs         one pass: find the saved data, upload what waits, remember it, tell LFG+; retries
-  wow.rs            finds World of Warcraft, its game folders and every account's saved data
+  wow.rs            where World of Warcraft usually is, its game folders and every account's saved data
   saved.rs          the upload lines and their numbers in LFG+'s saved data, and which still wait
   lua.rs            reads and writes the part of Lua that SavedVariables files use (pure)
   upload.rs         POST /api/v1/uploads

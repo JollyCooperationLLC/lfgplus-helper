@@ -39,16 +39,18 @@ pub fn log_path(state_file: &Path) -> PathBuf {
 }
 
 /// Appends `lines` to the log, each after `now` (Unix seconds), and empties `lines`. Past `LOG_LIMIT` the log is renamed
-/// `helper.old.log` and a new one starts.
+/// `helper.old.log` and a new one starts; when it can't be renamed (another program holds the old one), it starts over
+/// in place, so it never grows past the limit by more than one pass's lines.
 pub fn log(state_file: &Path, lines: &mut Vec<String>, now: u64) {
     if lines.is_empty() {
         return;
     }
     let path = log_path(state_file);
-    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
-        let _ = fs::rename(&path, beside(state_file, "helper.old.log"));
-    }
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+    let full = fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT);
+    let start_over = full && fs::rename(&path, beside(state_file, "helper.old.log")).is_err();
+    if let Ok(mut file) =
+        OpenOptions::new().create(true).write(true).append(!start_over).truncate(start_over).open(&path)
+    {
         for line in lines.iter() {
             let _ = writeln!(file, "{now} {line}");
         }
@@ -102,5 +104,17 @@ mod tests {
         log(&state, &mut lines, 8);
         assert_eq!(fs::read_to_string(log_path(&state)).expect("log"), "8 again\n");
         assert!(dir.path().join("helper.old.log").exists());
+    }
+
+    #[test]
+    fn starts_over_in_place_when_the_old_log_cant_be_replaced() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let state = dir.path().join("state.txt");
+        // A folder with something in it, where the old log would go: nothing can be renamed over it.
+        fs::create_dir_all(dir.path().join("helper.old.log").join("in-the-way")).expect("mkdir");
+        fs::write(log_path(&state), vec![b'x'; LOG_LIMIT as usize + 1]).expect("big log");
+        let mut lines = vec!["again".to_string()];
+        log(&state, &mut lines, 9);
+        assert_eq!(fs::read_to_string(log_path(&state)).expect("log"), "9 again\n");
     }
 }

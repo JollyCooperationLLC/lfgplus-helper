@@ -23,7 +23,8 @@ dirs = "7"
 # tests without a desktop.
 tray-icon = "0.26"
 tao = "0.37"
-rfd = "0.18"
+# Windows' current dialogs, for buttons of our own; the .exe's manifest asks for them (build.rs).
+rfd = { version = "0.18", features = ["common-controls-v6"] }
 auto-launch = "0.6"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 

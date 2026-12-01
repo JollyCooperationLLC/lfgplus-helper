@@ -1,6 +1,5 @@
 //! What the helper remembers between runs, in one small text file in the system's config folder: the WoW folder the
-//! player chose, whether it starts with the computer, whether it has said hello, how far each install's lines were
-//! sent, the last upload, whether it keeps the data add-ons up to date, and which download each one came from.
+//! player chose, whether it starts with the computer, how far each install's lines were sent, the last upload, whether it keeps the data add-ons up to date, and which download each one came from.
 //! One `name<TAB>value…` line each, so it's easy to read and to repair by hand.
 
 use std::collections::BTreeMap;
@@ -10,12 +9,10 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
-    /// The WoW folder the player chose, if any; otherwise the usual places are searched.
+    /// The WoW folder the player chose, if any; nothing is searched until they do.
     pub wow: Option<PathBuf>,
     /// Start with the computer. None until the player (or the first run) decides.
     pub autostart: Option<bool>,
-    /// The first-start window was shown.
-    pub welcomed: bool,
     /// Per install (or per file, for addons without an install id): every line numbered up to this was delivered.
     pub sent: BTreeMap<String, u64>,
     /// The last delivery: when (Unix seconds) and how many lines.
@@ -33,7 +30,6 @@ impl Default for State {
         State {
             wow: None,
             autostart: None,
-            welcomed: false,
             sent: BTreeMap::new(),
             last_upload: None,
             update_data: true,
@@ -51,7 +47,6 @@ impl State {
             match fields.as_slice() {
                 ["wow", path] if !path.is_empty() => state.wow = Some(PathBuf::from(path)),
                 ["autostart", on] => state.autostart = Some(*on == "1"),
-                ["welcomed", on] => state.welcomed = *on == "1",
                 ["updatedata", on] => state.update_data = *on == "1",
                 ["datachecked", at] => state.data_checked = at.parse().ok(),
                 ["sent", key, seq] => {
@@ -80,9 +75,6 @@ impl State {
         }
         if let Some(on) = self.autostart {
             out.push_str(&format!("autostart\t{}\n", u8::from(on)));
-        }
-        if self.welcomed {
-            out.push_str("welcomed\t1\n");
         }
         for (key, seq) in &self.sent {
             out.push_str(&format!("sent\t{key}\t{seq}\n"));
@@ -129,7 +121,6 @@ mod tests {
         let mut state = State {
             wow: Some(PathBuf::from("C:\\Games\\World of Warcraft")),
             autostart: Some(false),
-            welcomed: true,
             update_data: false,
             data_checked: Some(1_795_000_100),
             ..State::default()

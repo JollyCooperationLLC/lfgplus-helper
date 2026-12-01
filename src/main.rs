@@ -4,7 +4,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::ffi::OsStr;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,7 +15,7 @@ use lfgplus_helper::engine::{self, Engine, Status};
 use lfgplus_helper::icon::{TRAY_ZOOM, decode_tga, zoomed};
 use lfgplus_helper::state::State;
 use lfgplus_helper::upload::HttpUploader;
-use lfgplus_helper::{VERSION, install, instance, notice, startup, update, user_agent};
+use lfgplus_helper::{VERSION, install, instance, notice, startup, update, user_agent, wow};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -122,15 +122,13 @@ fn move_to(target: &Path, o: &Options, lock: File) -> Option<File> {
 enum Command {
     UploadNow,
     ChooseWow(PathBuf),
-    ForgetWow,
     Autostart(bool),
     UpdateData(bool),
-    Welcomed,
 }
 
 enum UserEvent {
-    /// The status line, and whether the player chose the WoW folder.
-    Status(String, bool),
+    /// The status line.
+    Status(String),
     /// A newer release.
     Update(String),
     Menu(MenuEvent),
@@ -151,8 +149,7 @@ fn spawn_worker(o: &Options, proxy: EventLoopProxy<UserEvent>) -> Sender<Command
         loop {
             let status = engine.tick(now(), force);
             instance::log(&state_file, &mut engine.journal, now());
-            let chosen = engine.state.wow.is_some();
-            if proxy.send_event(UserEvent::Status(engine::status_line(&status, now()), chosen)).is_err() {
+            if proxy.send_event(UserEvent::Status(engine::status_line(&status, now()))).is_err() {
                 return;
             }
             if now() >= next_data {
@@ -175,11 +172,6 @@ fn spawn_worker(o: &Options, proxy: EventLoopProxy<UserEvent>) -> Sender<Command
                     next_data = 0;
                     true
                 }
-                Ok(Command::ForgetWow) => {
-                    engine.forget_wow();
-                    next_data = 0;
-                    true
-                }
                 Ok(Command::Autostart(on)) => {
                     engine.set_autostart(on);
                     false
@@ -189,10 +181,6 @@ fn spawn_worker(o: &Options, proxy: EventLoopProxy<UserEvent>) -> Sender<Command
                     if on {
                         next_data = 0;
                     }
-                    false
-                }
-                Ok(Command::Welcomed) => {
-                    engine.set_welcomed();
                     false
                 }
                 Err(RecvTimeoutError::Timeout) => false,
@@ -247,11 +235,39 @@ fn open(target: &OsStr) {
     let _ = command.spawn();
 }
 
-/// Opens the log, made empty first if nothing was logged yet.
-fn open_log(state_file: &Path) {
-    let path = instance::log_path(state_file);
-    let _ = OpenOptions::new().create(true).append(true).open(&path);
-    open(path.as_os_str());
+/// A window with a message and two buttons, Choose folder… and Not now. True for Choose folder….
+fn offer_choice(text: &str) -> bool {
+    let buttons = rfd::MessageButtons::OkCancelCustom(notice::CHOOSE_FOLDER.into(), notice::NOT_NOW.into());
+    let answer = rfd::MessageDialog::new().set_title(APP_NAME).set_description(text).set_buttons(buttons).show();
+    match answer {
+        rfd::MessageDialogResult::Custom(button) => button == notice::CHOOSE_FOLDER,
+        // Where a system can't name its buttons, OK stands for Choose folder….
+        answer => answer == rfd::MessageDialogResult::Ok,
+    }
+}
+
+/// Gets the player's World of Warcraft folder: says why it's needed first when `ask` holds the reason, then opens the
+/// folder picker where the folder was or where the game usually is. A folder with no game in it is explained, with
+/// the choice to pick again. None once the player says Not now or cancels.
+fn choose_wow(current: Option<&Path>, mut ask: Option<String>) -> Option<PathBuf> {
+    let mut start = current.map(Path::to_path_buf).or_else(|| wow::usual_roots().into_iter().next());
+    loop {
+        if let Some(text) = &ask
+            && !offer_choice(text)
+        {
+            return None;
+        }
+        let mut dialog = rfd::FileDialog::new().set_title(notice::CHOOSE_WOW);
+        if let Some(dir) = &start {
+            dialog = dialog.set_directory(dir);
+        }
+        let dir = dialog.pick_folder()?;
+        if !wow::game_dirs(&dir).is_empty() {
+            return Some(dir);
+        }
+        ask = Some(notice::no_wow_in(&dir.display().to_string()));
+        start = Some(dir);
+    }
 }
 
 struct Tray {
@@ -259,11 +275,9 @@ struct Tray {
     status: MenuItem,
     upload: MenuItem,
     choose: MenuItem,
-    forget: MenuItem,
     start: CheckMenuItem,
     data: CheckMenuItem,
     site: MenuItem,
-    log: MenuItem,
     version: MenuItem,
     quit: MenuItem,
 }
@@ -274,19 +288,12 @@ fn must_move() -> bool {
     cfg!(target_os = "macos") && std::env::current_exe().is_ok_and(|exe| startup::must_move(&exe))
 }
 
-fn build_tray(
-    autostart_on: bool,
-    may_register: bool,
-    move_first: bool,
-    chosen: bool,
-    update_data: bool,
-) -> Option<Tray> {
+fn build_tray(autostart_on: bool, may_register: bool, move_first: bool, update_data: bool) -> Option<Tray> {
     let (rgba, w, h) = decode_tga(include_bytes!("../assets/icon.tga"))?;
     let icon = Icon::from_rgba(zoomed(&rgba, w, h, TRAY_ZOOM), w, h).ok()?;
     let status = MenuItem::new("Starting…", false, None);
     let upload = MenuItem::new("Upload now", true, None);
     let choose = MenuItem::new("Choose WoW folder…", true, None);
-    let forget = MenuItem::new("Find WoW on its own", chosen, None);
     let start = if move_first {
         CheckMenuItem::new("Move to Applications to start with your Mac", false, false, None)
     } else {
@@ -294,7 +301,6 @@ fn build_tray(
     };
     let data = CheckMenuItem::new("Keep LFG+ data up to date", true, update_data, None);
     let site = MenuItem::new("Open lfg.plus", true, None);
-    let log = MenuItem::new("Open log", true, None);
     let version_text = match update::parse(VERSION) {
         Some(_) => format!("Version {VERSION}"),
         None => "Development build".to_string(),
@@ -307,11 +313,9 @@ fn build_tray(
         &PredefinedMenuItem::separator(),
         &upload,
         &choose,
-        &forget,
         &start,
         &data,
         &site,
-        &log,
         &PredefinedMenuItem::separator(),
         &version,
         &quit,
@@ -324,7 +328,7 @@ fn build_tray(
     #[cfg(not(target_os = "macos"))]
     let builder = builder.with_icon(icon);
     let icon = builder.build().ok()?;
-    Some(Tray { icon, status, upload, choose, forget, start, data, site, log, version, quit })
+    Some(Tray { icon, status, upload, choose, start, data, site, version, quit })
 }
 
 fn run_tray(o: Options, _lock: File) {
@@ -354,35 +358,36 @@ fn run_tray(o: Options, _lock: File) {
     if saved.autostart.is_none() && may_register {
         let _ = worker.send(Command::Autostart(wanted));
     }
-    let state_file = o.state.clone();
 
     let mut tray: Option<Tray> = None;
     let mut newer: Option<String> = None;
+    let mut chosen = saved.wow.clone();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             // The tray is made once the loop runs, as macOS requires.
             Event::NewEvents(StartCause::Init) => {
-                tray = build_tray(autostart_on, may_register, move_first, saved.wow.is_some(), saved.update_data);
+                tray = build_tray(autostart_on, may_register, move_first, saved.update_data);
                 if tray.is_none() {
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
-                // Say hello once, so a player who sees no window knows it's running and where. A Mac app still in the
-                // disk image is told to move it every time, and welcomed properly once it has been.
-                if !saved.welcomed {
-                    tell(&notice::welcome(move_first));
-                    if !move_first {
-                        let _ = worker.send(Command::Welcomed);
-                    }
+                // A Mac app still in the disk image is told to move it, every time. Otherwise, until the player has
+                // chosen their WoW folder (on this or an earlier install), each start asks for it.
+                if move_first {
+                    tell(notice::MOVE_IT);
+                } else if chosen.is_none()
+                    && let Some(dir) = choose_wow(None, Some(notice::NEED_WOW.into()))
+                {
+                    chosen = Some(dir.clone());
+                    let _ = worker.send(Command::ChooseWow(dir));
                 }
             }
             // A Mac app opened again while it runs: macOS doesn't start a second one, it tells this one.
             Event::Reopen { .. } => tell(&notice::already_running(None, VERSION)),
-            Event::UserEvent(UserEvent::Status(text, chosen)) => {
+            Event::UserEvent(UserEvent::Status(text)) => {
                 if let Some(t) = &tray {
                     t.status.set_text(&text);
-                    t.forget.set_enabled(chosen);
                     let _ = t.icon.set_tooltip(Some(format!("{APP_NAME}\n{text}")));
                 }
             }
@@ -399,14 +404,10 @@ fn run_tray(o: Options, _lock: File) {
                     t.status.set_text("Uploading…");
                     let _ = worker.send(Command::UploadNow);
                 } else if e.id == t.choose.id() {
-                    if let Some(dir) =
-                        rfd::FileDialog::new().set_title("Choose your World of Warcraft folder").pick_folder()
-                    {
+                    if let Some(dir) = choose_wow(chosen.as_deref(), None) {
+                        chosen = Some(dir.clone());
                         let _ = worker.send(Command::ChooseWow(dir));
                     }
-                } else if e.id == t.forget.id() {
-                    t.forget.set_enabled(false);
-                    let _ = worker.send(Command::ForgetWow);
                 } else if e.id == t.start.id() {
                     let on = apply_autostart(t.start.is_checked());
                     t.start.set_checked(on);
@@ -415,8 +416,6 @@ fn run_tray(o: Options, _lock: File) {
                     let _ = worker.send(Command::UpdateData(t.data.is_checked()));
                 } else if e.id == t.site.id() {
                     open(OsStr::new(SITE));
-                } else if e.id == t.log.id() {
-                    open_log(&state_file);
                 } else if e.id == t.version.id() && newer.is_some() {
                     open(OsStr::new(&format!("{}/latest", update::RELEASES)));
                 } else if e.id == t.quit.id() {

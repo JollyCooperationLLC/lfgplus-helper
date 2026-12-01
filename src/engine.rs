@@ -18,7 +18,7 @@ pub const MAX_BACKOFF: u64 = 30 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// No WoW folder found in the usual places.
+    /// The player hasn't chosen a WoW folder yet.
     NoWow,
     /// No WoW in the folder the player chose.
     NotInFolder,
@@ -64,36 +64,17 @@ impl<U: Uploader> Engine<U> {
         }
     }
 
-    /// The folders searched: the one the player chose, else the usual places.
+    /// The folders searched: the one the player chose, else none.
     pub fn roots(&self) -> Vec<PathBuf> {
-        match &self.state.wow {
-            Some(dir) => vec![dir.clone()],
-            None => wow::usual_roots(),
-        }
+        self.state.wow.iter().cloned().collect()
     }
 
     /// Uses another WoW folder from now on, and looks at everything in it again.
     pub fn choose_wow(&mut self, dir: PathBuf) {
         self.state.wow = Some(dir);
-        self.start_over();
-    }
-
-    /// Goes back to searching the usual places, and looks at everything again.
-    pub fn forget_wow(&mut self) {
-        self.state.wow = None;
-        self.start_over();
-    }
-
-    fn start_over(&mut self) {
         self.seen.clear();
         self.refused.clear();
         self.retry = None;
-        self.save();
-    }
-
-    /// Remembers that the first-start window was shown.
-    pub fn set_welcomed(&mut self) {
-        self.state.welcomed = true;
         self.save();
     }
 
@@ -139,10 +120,10 @@ impl<U: Uploader> Engine<U> {
         if files.is_empty() {
             return if roots.iter().any(|r| !wow::game_dirs(r).is_empty()) {
                 Status::NoData
-            } else if self.state.wow.is_some() {
-                Status::NotInFolder
-            } else {
+            } else if roots.is_empty() {
                 Status::NoWow
+            } else {
+                Status::NotInFolder
             };
         }
         let due = self.retry.as_ref().is_some_and(|(at, _)| now >= *at);
@@ -243,7 +224,7 @@ fn stamp(file: &SavedFile) -> Stamp {
 /// The tray's one status line.
 pub fn status_line(status: &Status, now: u64) -> String {
     match status {
-        Status::NoWow => "Can't find World of Warcraft".into(),
+        Status::NoWow => "Choose your World of Warcraft folder".into(),
         Status::NotInFolder => "No World of Warcraft in the folder you chose".into(),
         Status::NoData => "No LFG+ data found yet".into(),
         Status::Ready(None) => "Nothing sent yet".into(),
@@ -278,7 +259,7 @@ mod tests {
     #[test]
     fn says_where_things_stand() {
         let now = 1_000_000;
-        assert_eq!(status_line(&Status::NoWow, now), "Can't find World of Warcraft");
+        assert_eq!(status_line(&Status::NoWow, now), "Choose your World of Warcraft folder");
         assert_eq!(status_line(&Status::NotInFolder, now), "No World of Warcraft in the folder you chose");
         assert_eq!(status_line(&Status::NoData, now), "No LFG+ data found yet");
         assert_eq!(status_line(&Status::Ready(None), now), "Nothing sent yet");

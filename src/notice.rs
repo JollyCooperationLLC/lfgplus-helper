@@ -1,5 +1,6 @@
-//! What the helper says in a window, which it does only when the player has just opened it and can't see it yet: on
-//! the first start, and when it's opened again while already running. Otherwise it only ever speaks through its menu.
+//! What the helper says in a window, which it does only when the player has just opened it or just chose a folder:
+//! while it doesn't know the WoW folder, when the chosen one holds no World of Warcraft, when a Mac app must be moved
+//! first, and when it's opened again while already running. Otherwise it only ever speaks through its menu.
 
 use crate::update;
 
@@ -13,22 +14,27 @@ pub const WHERE_IT_LIVES: &str = "Its icon is in the menu bar, at the top of the
 pub const WHERE_IT_LIVES: &str =
     "Its icon is in the system tray. On GNOME, tray icons need the AppIndicator extension.";
 
-const WHAT_IT_DOES: &str =
-    "Whenever you log out of World of Warcraft or type /reload, it uploads your endorsements to lfg.plus.";
+/// The title of the folder picker.
+pub const CHOOSE_WOW: &str = "Choose your World of Warcraft folder";
 
-/// What happens next, once it runs from where it belongs.
-#[cfg(target_os = "macos")]
-const SETTLED: &str = "It starts with your Mac. You can eject the disk image and delete it.";
-#[cfg(not(target_os = "macos"))]
-const SETTLED: &str = "It starts with your computer, and you can delete the file you downloaded.";
+/// The buttons of the window that asks for the folder.
+pub const CHOOSE_FOLDER: &str = "Choose folder…";
+pub const NOT_NOW: &str = "Not now";
 
-/// A Mac app still running from the disk image or Downloads.
-const MOVE_IT: &str = "Drag it to your Applications folder and open it from there, so it can start with your Mac.";
+/// Asks for the WoW folder, on a start that doesn't know it yet.
+pub const NEED_WOW: &str = "LFG+ Helper needs your World of Warcraft folder, the one that holds _retail_ or _classic_. \
+                            It uploads the endorsements it finds there and keeps your LFG+ data add-ons up to date.";
 
-/// The first start. `must_move`: a Mac app still running from the disk image or Downloads (never true elsewhere).
-pub fn welcome(must_move: bool) -> String {
-    let after = if must_move { MOVE_IT } else { SETTLED };
-    format!("LFG+ Helper is running. {WHERE_IT_LIVES} {WHAT_IT_DOES} {after}")
+/// A Mac app still running from the disk image or Downloads, opened before it was moved.
+pub const MOVE_IT: &str = "Drag LFG+ Helper to your Applications folder and open it from there, so it can start with \
+                           your Mac.";
+
+/// The folder the player picked holds no game.
+pub fn no_wow_in(folder: &str) -> String {
+    format!(
+        "There's no World of Warcraft in {folder}. Choose the World of Warcraft folder itself, the one that holds \
+         _retail_ or _classic_."
+    )
 }
 
 /// Opened again while a helper runs. `running` is the running copy's version, `mine` this one's.
@@ -45,12 +51,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn welcomes_and_says_where_to_look() {
-        let text = welcome(false);
-        assert!(text.starts_with("LFG+ Helper is running. Its icon is in the "));
-        assert!(text.contains("/reload"));
-        assert!(text.ends_with(SETTLED));
-        assert!(welcome(true).ends_with("so it can start with your Mac."));
+    fn says_which_folder_to_choose() {
+        let text = no_wow_in("C:\\Games");
+        assert!(text.starts_with("There's no World of Warcraft in C:\\Games. "));
+        assert!(text.contains("_retail_"));
+        assert!(MOVE_IT.ends_with("so it can start with your Mac."));
+        assert!(NEED_WOW.starts_with("LFG+ Helper needs your World of Warcraft folder, the one that holds _retail_ "));
     }
 
     #[test]
