@@ -25,6 +25,7 @@ tray-icon = "0.26"
 tao = "0.37"
 rfd = "0.18"
 auto-launch = "0.6"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

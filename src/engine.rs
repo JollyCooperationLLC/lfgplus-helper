@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::acks;
+use crate::data;
 use crate::saved::{self, MAX_LINES_PER_UPLOAD};
 use crate::state::State;
 use crate::upload::{UploadError, Uploader};
@@ -99,6 +100,29 @@ impl<U: Uploader> Engine<U> {
     pub fn set_autostart(&mut self, on: bool) {
         self.state.autostart = Some(on);
         self.save();
+    }
+
+    /// Keeps the installed data add-ons up to date, or stops.
+    pub fn set_update_data(&mut self, on: bool) {
+        self.state.update_data = on;
+        self.save();
+    }
+
+    /// Looks for new data for every data add-on installed (`data.rs`) at `now`, and replaces the ones that changed;
+    /// nothing when the player turned that off. True when nothing went wrong, and then it remembers when it looked.
+    pub fn refresh_data(&mut self, site: &str, fetch: &mut impl data::Fetch, now: u64) -> bool {
+        if !self.state.update_data {
+            return true;
+        }
+        let before = (self.state.data.clone(), self.state.data_checked);
+        let ok = data::refresh(site, &self.roots(), &mut self.state.data, fetch, &mut self.journal);
+        if ok {
+            self.state.data_checked = Some(now);
+        }
+        if (self.state.data.clone(), self.state.data_checked) != before {
+            self.save();
+        }
+        ok
     }
 
     fn save(&mut self) {

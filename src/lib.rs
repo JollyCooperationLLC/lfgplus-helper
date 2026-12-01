@@ -3,6 +3,7 @@
 
 pub mod acks;
 pub mod cli;
+pub mod data;
 pub mod engine;
 pub mod icon;
 pub mod install;
@@ -19,8 +20,10 @@ pub mod wow;
 /// This build's version: the release's `year.month.day.hourminutesecond`, or `dev` for a build made anywhere else
 /// (build.rs).
 pub const VERSION: &str = env!("LFGPLUS_HELPER_VERSION");
+/// The commit it was built from (12 hex digits), or `unknown`.
+pub const COMMIT: &str = env!("LFGPLUS_HELPER_COMMIT");
 
 /// How the helper names itself to lfg.plus and the releases page.
 pub fn user_agent() -> String {
-    format!("LFGPlusHelper/{VERSION}")
+    format!("LFG+/{VERSION} (helper; {COMMIT})")
 }

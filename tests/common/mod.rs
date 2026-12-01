@@ -25,6 +25,16 @@ pub type Answer = (u16, Vec<(&'static str, String)>, &'static str);
 
 /// Serves one scripted answer per request, in order, and reports each request it got.
 pub fn serve(answers: Vec<Answer>) -> (String, mpsc::Receiver<Seen>) {
+    serve_bytes(
+        answers.into_iter().map(|(status, headers, body)| (status, headers, body.as_bytes().to_vec())).collect(),
+    )
+}
+
+/// A scripted answer with any bytes as its body.
+pub type ByteAnswer = (u16, Vec<(&'static str, String)>, Vec<u8>);
+
+/// As `serve`, with any bytes as the body.
+pub fn serve_bytes(answers: Vec<ByteAnswer>) -> (String, mpsc::Receiver<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let address = format!("http://{}", listener.local_addr().expect("address"));
     let (tx, rx) = mpsc::channel();
@@ -67,9 +77,9 @@ pub fn serve(answers: Vec<Answer>) -> (String, mpsc::Receiver<Seen>) {
                 response.push_str(&format!("{k}: {v}\r\n"));
             }
             response.push_str("\r\n");
-            response.push_str(body);
             let mut stream = stream;
             stream.write_all(response.as_bytes()).expect("write");
+            stream.write_all(&body).expect("write");
         }
     });
     (address, rx)

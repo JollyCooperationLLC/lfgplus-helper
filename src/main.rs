@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lfgplus_helper::cli::{self, Options, SITE};
+use lfgplus_helper::data::{self, DATA_SITE, HttpFetch};
 use lfgplus_helper::engine::{self, Engine, Status};
 use lfgplus_helper::icon::{TRAY_ZOOM, decode_tga, zoomed};
 use lfgplus_helper::state::State;
@@ -66,12 +67,13 @@ fn main() {
     if o.once {
         let mut engine = engine_for(&o);
         let status = engine.tick(now(), true);
+        let data_ok = engine.refresh_data(DATA_SITE, &mut HttpFetch::new(), now());
         for line in &engine.journal {
             println!("{line}");
         }
         println!("{}", engine::status_line(&status, now()));
         instance::log(&o.state, &mut engine.journal, now());
-        std::process::exit(if matches!(status, Status::Ready(_)) { 0 } else { 1 });
+        std::process::exit(if data_ok && matches!(status, Status::Ready(_)) { 0 } else { 1 });
     }
     // One helper at a time. A second one says where the first is, and whether quitting it would update it.
     let Some(mut lock) = instance::lock(&o.state) else {
@@ -122,6 +124,7 @@ enum Command {
     ChooseWow(PathBuf),
     ForgetWow,
     Autostart(bool),
+    UpdateData(bool),
     Welcomed,
 }
 
@@ -133,8 +136,9 @@ enum UserEvent {
     Menu(MenuEvent),
 }
 
-/// The background pass: looks every `interval` seconds, or at once when the tray asks; asks about a newer release once
-/// a day.
+/// The background pass: looks every `interval` seconds, or at once when the tray asks; once a day asks about a newer
+/// release; about once a day, at a time that drifts, brings the installed data add-ons up to date (sooner after a
+/// failure, and at once after the WoW folder changes or the player turns it back on).
 fn spawn_worker(o: &Options, proxy: EventLoopProxy<UserEvent>) -> Sender<Command> {
     let (tx, rx) = mpsc::channel();
     let mut engine = engine_for(o);
@@ -142,12 +146,19 @@ fn spawn_worker(o: &Options, proxy: EventLoopProxy<UserEvent>) -> Sender<Command
     std::thread::spawn(move || {
         let mut force = true;
         let mut next_check = 0;
+        let mut next_data = data::first_check(now(), engine.state.data_checked, data::roll());
+        let mut fetch = HttpFetch::new();
         loop {
             let status = engine.tick(now(), force);
             instance::log(&state_file, &mut engine.journal, now());
             let chosen = engine.state.wow.is_some();
             if proxy.send_event(UserEvent::Status(engine::status_line(&status, now()), chosen)).is_err() {
                 return;
+            }
+            if now() >= next_data {
+                let ok = engine.refresh_data(DATA_SITE, &mut fetch, now());
+                instance::log(&state_file, &mut engine.journal, now());
+                next_data = data::next_check(now(), ok, data::roll());
             }
             if update::parse(VERSION).is_some() && now() >= next_check {
                 next_check = now() + update::CHECK_EVERY;
@@ -161,14 +172,23 @@ fn spawn_worker(o: &Options, proxy: EventLoopProxy<UserEvent>) -> Sender<Command
                 Ok(Command::UploadNow) => true,
                 Ok(Command::ChooseWow(dir)) => {
                     engine.choose_wow(dir);
+                    next_data = 0;
                     true
                 }
                 Ok(Command::ForgetWow) => {
                     engine.forget_wow();
+                    next_data = 0;
                     true
                 }
                 Ok(Command::Autostart(on)) => {
                     engine.set_autostart(on);
+                    false
+                }
+                Ok(Command::UpdateData(on)) => {
+                    engine.set_update_data(on);
+                    if on {
+                        next_data = 0;
+                    }
                     false
                 }
                 Ok(Command::Welcomed) => {
@@ -241,6 +261,7 @@ struct Tray {
     choose: MenuItem,
     forget: MenuItem,
     start: CheckMenuItem,
+    data: CheckMenuItem,
     site: MenuItem,
     log: MenuItem,
     version: MenuItem,
@@ -253,7 +274,13 @@ fn must_move() -> bool {
     cfg!(target_os = "macos") && std::env::current_exe().is_ok_and(|exe| startup::must_move(&exe))
 }
 
-fn build_tray(autostart_on: bool, may_register: bool, move_first: bool, chosen: bool) -> Option<Tray> {
+fn build_tray(
+    autostart_on: bool,
+    may_register: bool,
+    move_first: bool,
+    chosen: bool,
+    update_data: bool,
+) -> Option<Tray> {
     let (rgba, w, h) = decode_tga(include_bytes!("../assets/icon.tga"))?;
     let icon = Icon::from_rgba(zoomed(&rgba, w, h, TRAY_ZOOM), w, h).ok()?;
     let status = MenuItem::new("Starting…", false, None);
@@ -265,6 +292,7 @@ fn build_tray(autostart_on: bool, may_register: bool, move_first: bool, chosen: 
     } else {
         CheckMenuItem::new("Start with my computer", may_register, autostart_on, None)
     };
+    let data = CheckMenuItem::new("Keep LFG+ data up to date", true, update_data, None);
     let site = MenuItem::new("Open lfg.plus", true, None);
     let log = MenuItem::new("Open log", true, None);
     let version_text = match update::parse(VERSION) {
@@ -281,6 +309,7 @@ fn build_tray(autostart_on: bool, may_register: bool, move_first: bool, chosen: 
         &choose,
         &forget,
         &start,
+        &data,
         &site,
         &log,
         &PredefinedMenuItem::separator(),
@@ -295,7 +324,7 @@ fn build_tray(autostart_on: bool, may_register: bool, move_first: bool, chosen: 
     #[cfg(not(target_os = "macos"))]
     let builder = builder.with_icon(icon);
     let icon = builder.build().ok()?;
-    Some(Tray { icon, status, upload, choose, forget, start, site, log, version, quit })
+    Some(Tray { icon, status, upload, choose, forget, start, data, site, log, version, quit })
 }
 
 fn run_tray(o: Options, _lock: File) {
@@ -334,7 +363,7 @@ fn run_tray(o: Options, _lock: File) {
         match event {
             // The tray is made once the loop runs, as macOS requires.
             Event::NewEvents(StartCause::Init) => {
-                tray = build_tray(autostart_on, may_register, move_first, saved.wow.is_some());
+                tray = build_tray(autostart_on, may_register, move_first, saved.wow.is_some(), saved.update_data);
                 if tray.is_none() {
                     *control_flow = ControlFlow::Exit;
                     return;
@@ -382,6 +411,8 @@ fn run_tray(o: Options, _lock: File) {
                     let on = apply_autostart(t.start.is_checked());
                     t.start.set_checked(on);
                     let _ = worker.send(Command::Autostart(on));
+                } else if e.id == t.data.id() {
+                    let _ = worker.send(Command::UpdateData(t.data.is_checked()));
                 } else if e.id == t.site.id() {
                     open(OsStr::new(SITE));
                 } else if e.id == t.log.id() {

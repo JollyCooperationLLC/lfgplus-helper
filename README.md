@@ -32,6 +32,10 @@ A few things to know:
   after you next play.
 - **Every game version and account.** It finds each game version installed (Retail, Classic, WoW Forever…) and every
   account in each.
+- **It keeps your data add-ons current.** LFG+ shows endorsements in tooltips from a data add-on for each game version
+  and region, such as `LFGPlus_Data_Forever_US`, rebuilt every night. About once a day the helper downloads the newest
+  copy of each one you installed and swaps it in. It never adds one you didn't install. The game picks it up the next time
+  you log in or type /reload. To stop that, untick **Keep LFG+ data up to date** in its menu.
 
 ## Getting started
 
@@ -98,6 +102,7 @@ can go too.
 | **Choose WoW folder…** | Pick your World of Warcraft folder, if the helper didn't find it |
 | **Find WoW on its own** | Forget the folder you chose and look in the usual places again |
 | **Start with my computer** | On from the first run; untick it and that choice sticks |
+| **Keep LFG+ data up to date** | On from the first run: about once a day, replace each data add-on you installed with the newest |
 | **Open lfg.plus** | Open the site in your browser |
 | **Open log** | Open the helper's log: what it sent and what went wrong, in counts and file paths |
 | *(the version)* | Which version this is; **Get the new version…** when there's a newer one |
@@ -107,7 +112,7 @@ can go too.
 
 | Option | What it does |
 |---|---|
-| `--once` | Look once, upload what's waiting, print where things stand, then exit (no tray icon) |
+| `--once` | Look once, upload what's waiting, update the data add-ons (unless that's off), print where things stand, then exit (no tray icon) |
 | `--list` | Print the folders it searches and the saved data it finds, then exit |
 | `--wow PATH` | Use this World of Warcraft folder |
 | `--interval SECONDS` | How often to look at the saved data (default 60) |
@@ -127,7 +132,8 @@ There's nothing to set up beyond the menu. The helper keeps its settings and a s
 - Linux: `~/.config/LFGPlusHelper`
 
 The settings file (`state.txt`) is plain text: the folder you chose, whether it starts with your computer, whether it
-has shown its first window, and how far each account's endorsements were uploaded. The log (`helper.log`) holds counts
+has shown its first window, how far each account's endorsements were uploaded, and which download each data add-on
+came from, whether to keep doing that and when it last looked. The log (`helper.log`) holds counts
 and file paths only. `helper.lock` and `running.txt` keep a second helper from starting and tell it which version is
 running.
 
@@ -138,7 +144,11 @@ the upload lines in it. It sends no cookies and no account details. Endorsed cha
 their owner hides them, as with uploads you paste yourself.
 
 Once a day it asks the [Releases](https://github.com/JollyCooperationLLC/lfgplus-helper/releases) page which version
-is the latest. That request carries nothing but the helper's version in its User-Agent.
+is the latest, and, unless you turned it off, asks `data.lfg.plus` for the newest copy of each data add-on you
+installed. When it asks drifts by up to a few hours from day to day, so helpers don't all ask at once.
+
+Every request names the helper in its User-Agent, `LFG+/<version> (helper; <commit>)`, with the version and the
+commit it was built from, and nothing else about you or your computer.
 
 ## Support
 
@@ -166,6 +176,7 @@ src/
   saved.rs          the upload lines and their numbers in LFG+'s saved data, and which still wait
   lua.rs            reads and writes the part of Lua that SavedVariables files use (pure)
   upload.rs         POST /api/v1/uploads
+  data.rs           keeps the data add-ons you installed (LFGPlus_Data_…) current
   acks.rs           the LFGPlus_Helper add-on that tells LFG+ what went up
   state.rs          the helper's settings file
   startup.rs        when and how it starts with the computer; on macOS, whether it must be moved to Applications first
@@ -176,8 +187,8 @@ assets/app.icns     the Mac app's icon: the same drawing, sized for macOS
 build.rs            sets the version, and puts app.ico, the name and the publisher into the Windows .exe
 tools/make-icon.py  draws app.ico and app.icns (Pillow and Inter's variable font; both are committed)
 tools/package-macos.sh  builds LFG+ Helper.app around a macOS build, signs it ad hoc and puts it in a disk image
-tests/              the whole pass on a fake World of Warcraft folder, and uploads and the update check against a
-                    local server
+tests/              the whole pass on a fake World of Warcraft folder, and uploads, data downloads and the update
+                    check against a local server
 tests/vectors/      Acks.lua, the helper's acks file for known acks; tests/lua/check-acks.lua loads it in Lua 5.1
 .github/workflows/  build.yml: format, lint, tests and builds on Windows, macOS and Linux; a release on every push to main
 ```

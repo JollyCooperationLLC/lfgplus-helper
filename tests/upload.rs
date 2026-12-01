@@ -24,7 +24,8 @@ fn posts_to_the_upload_endpoint_as_a_program() {
     assert_eq!(post.header("Cookie"), None);
     assert_eq!(post.header("X-CSRF-Token"), None);
     assert_eq!(post.header("Content-Type"), Some("application/json"));
-    assert!(post.header("User-Agent").is_some_and(|ua| ua.starts_with("LFGPlusHelper/")));
+    assert_eq!(post.header("User-Agent"), Some(lfgplus_helper::user_agent().as_str()));
+    assert!(post.header("User-Agent").is_some_and(|ua| ua.starts_with("LFG+/") && ua.contains(" (helper; ")));
     assert_eq!(post.body, "{\"records\":[\"LFGR1:AAAAAAAAAAAAAAAA\",\"LFGR1:BBBBBBBBBBBBBBBB\"]}");
 
     uploader.upload(&lines()).expect("uploads again");
